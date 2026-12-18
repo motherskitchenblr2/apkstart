@@ -10,7 +10,7 @@
 # Everything is P/Invoke from the .NET Framework that ships with Windows 10/11,
 # so there is no native binary to compile, sign or ship.
 # Protocol: TCP on 127.0.0.1, one JSON object per line. First stdout line is "PORT=<n>".
-param([int]$Port = 0)
+param([int]$Port = 0, [string]$Token = '')
 
 $ErrorActionPreference = 'Stop'
 $src = @'
@@ -135,8 +135,10 @@ public class ApkAgent
     // 兜底超时：万一 embed 没来（用户只是打开了 ApkStart 没点应用），
     // 不能让 120ms 一轮的扫描永远跑下去白烧 CPU。每次真藏到窗口就续期。
     static long _bootHideUntil = 0;
-    static long _bootHideStart = Environment.TickCount;
-    // 断线后的「守卫」截止时间（TickCount）。见 Serve() 里 sock == null 的分支。
+    // 默认置 0 表示尚未进入开机隐藏窗口；仅在 cmd == "boothide" 且完成 SnapshotConsoles 后开启，
+    // 防止启动前及退出/park 期间误藏用户的 Windows Terminal。
+    static long _bootHideStart = 0;
+    // 断线后的「守卫」截止时间（基于 TickMs 单调递增，避免 TickCount 溢出）。见 Serve() 里 sock == null 的分支。
     static long _lingerUntil = 0;
 
     // Which windows count as "ours": only those created by a process whose exe lives
@@ -327,6 +329,58 @@ public class ApkAgent
         return best;
     }
 
+    // 画面窗口嵌进 ApkStart 窗口之后就是**子窗口**，EnumWindows（FindEmulator）看不到它。
+    // embed / park / fit / detach 在 _emu 为 0 时只靠 FindEmulator 兜底，就会误判「没有模拟器窗口」：
+    // 典型是同一个宿主被再 embed 一次（崩溃重试 / 补嵌），入口先把 _emu 清零，
+    // FindEmulator 返回 0，_emu 就一直是 0；随后关窗口时 park 什么也摘不下来，
+    // 宿主销毁时画面窗口跟着被销毁，qemu 却还活着 —— 之后每次打开应用都是
+    // `attach failed (embed): emu=0` 的空窗口，只能重启运行时才恢复。
+    // 这里到 ApkStart 自己的顶层窗口（当前宿主优先）里找已经嵌进去的画面窗口。
+    static IntPtr FindEmbeddedEmulator()
+    {
+        IntPtr best = IntPtr.Zero;
+        long bestScore = long.MinValue;
+        System.Collections.Generic.List<IntPtr> roots = new System.Collections.Generic.List<IntPtr>();
+        if (_host != IntPtr.Zero && IsWindow(_host)) roots.Add(_host);
+        if (_appPid != 0)
+        {
+            EnumWindows(delegate(IntPtr h, IntPtr p)
+            {
+                uint owner;
+                GetWindowThreadProcessId(h, out owner);
+                if (owner == _appPid && !roots.Contains(h)) roots.Add(h);
+                return true;
+            }, IntPtr.Zero);
+        }
+        for (int i = 0; i < roots.Count; i++)
+        {
+            IntPtr root = roots[i];
+            EnumChildWindows(root, delegate(IntPtr c, IntPtr p)
+            {
+                uint owner;
+                GetWindowThreadProcessId(c, out owner);
+                if (!IsOurs(owner)) return true;
+                if (ClassOf(c).IndexOf("QWindowIcon", StringComparison.Ordinal) < 0) return true;
+                RECT r;
+                if (!GetWindowRect(c, out r)) return true;
+                long area = (long)(r.R - r.L) * (r.B - r.T);
+                if (area < 200 * 200) return true;   // 工具栏 / 提示窗不是画面窗口
+                long score = area + (root == _host ? 2000000000L : 0) + (IsWindowVisible(c) ? 1000000000L : 0);
+                if (score > bestScore) { bestScore = score; best = c; }
+                return true;
+            }, IntPtr.Zero);
+        }
+        return best;
+    }
+
+    // 先找顶层（未嵌入 / 已 park），找不到再去 ApkStart 自己的窗口里找已嵌入的。
+    static IntPtr FindEmulatorAnywhere()
+    {
+        IntPtr e = FindEmulator();
+        if (e == IntPtr.Zero) e = FindEmbeddedEmulator();
+        return e;
+    }
+
     // 诊断用：列出顶层窗口（类别 / 标题 / pid / 尺寸 / 是否可见）。
     // 用于验证「打开软件只看到软件界面」——模拟器主窗、netsim 控制台都必须不在其中。
     static string ListWindows(bool includeHidden)
@@ -408,7 +462,7 @@ public class ApkAgent
         // 那会把用户自己开的终端（标题是某个路径，比如 D://Android//emulator）也一起藏掉。
         // 现在只认两种证据：conhost 的父进程链能走到我们运行时目录里，
         // 或者标题里出现我们运行时目录的绝对路径（Windows 会把镜像路径当控制台标题）。
-        long now = Environment.TickCount;
+        long now = TickMs();
         foreach (IntPtr h in consoles)
         {
             if (IsOurConsole(h)) { ShowWindow(h, 0); continue; }
@@ -419,7 +473,7 @@ public class ApkAgent
             // 这里用「开机前不存在 + 开机后 20 秒内出现 + 标题是空的/就是 Terminal」
             // 三个条件一起认。用户自己新开的终端一般已经有标题（PowerShell、某个路径），
             // 不会被误伤；退一步说，真误伤了也只是藏起来，不会关掉他的进程。
-            if (_bootHideStart != 0 && now - _bootHideStart < 20000
+            if (_bootHideStart != 0 && now >= _bootHideStart && now - _bootHideStart < 20000
                 && !_consolesBeforeBoot.Contains(h.ToInt64()))
             {
                 string t = TitleOf(h);
@@ -592,7 +646,7 @@ public class ApkAgent
         HideToolWindows();
         HideConsoleWindows();
         HideStrayWindows();
-        if (!embedded && e != IntPtr.Zero) _bootHideUntil = Environment.TickCount + 5000;
+        if (!embedded && e != IntPtr.Zero) _bootHideUntil = TickMs() + 5000;
     }
 
     // Only our own runtime counts. The old version returned true for ANY process named
@@ -664,6 +718,10 @@ public class ApkAgent
     static void Fit(int x, int y, int w, int h, bool frame, int clipTop)
     {
         if (_emu == IntPtr.Zero) return;
+        // 独立窗口模式下模拟器窗口是顶层可见窗口，不受宿主矩形约束。
+        // 旧逻辑继续往下走会发现 ep 不在宿主里而调用 ShowWindow(_emu, 0) ——
+        // 于是 F11 / resize 触发的 fit 会把用户正在看的窗口直接藏掉（issue #196）。
+        if (_detachedMode) return;
         // Fit 是 JS 侧每次 resize 都会调的，此时网页层一定已经建好了。
         // 确保模拟器挂在网页层之下（兄弟关系会被网页层盖住并吃掉鼠标）。
         if (_host != IntPtr.Zero)
@@ -769,7 +827,9 @@ public class ApkAgent
     // 于是就凭空多出一个 "Android Emulator - apkstart5554" 的黑窗。
     static void ParkEmulator()
     {
-        if (_emu == IntPtr.Zero) _emu = FindEmulator();
+        // 句柄可能已经失效（模拟器重启过）；已嵌入的窗口不是顶层，必须连宿主里一起找，
+        // 否则摘不下来，宿主一销毁画面窗口就跟着没了。
+        if (_emu == IntPtr.Zero || !IsWindow(_emu)) _emu = FindEmulatorAnywhere();
         IntPtr e = _emu;
         if (e == IntPtr.Zero) { _host = IntPtr.Zero; return; }
         ShowWindow(e, 0);
@@ -846,6 +906,12 @@ public class ApkAgent
 
     static readonly Stopwatch _clock = Stopwatch.StartNew();
     static long NowMs() { return _clock.ElapsedMilliseconds; }
+    // 单调毫秒时钟（恒 >= 1，以 0 作为未启动哨兵），避免 Environment.TickCount 32 位回绕与负差值。
+    static long TickMs()
+    {
+        long ms = _clock.ElapsedMilliseconds;
+        return (ms < 0 ? 0 : ms) + 1;
+    }
 
     // Only react inside the embedded LCD while OUR window is the foreground root.
     // GetAncestor(GA_ROOT) covers Chromium child windows and the Qt framebuffer.
@@ -1077,7 +1143,7 @@ public class ApkAgent
         catch { }
     }
 
-    public static void Serve(int port)
+    public static void Serve(int port, string token)
     {
         // per-monitor v2（Win10 1703+），失败退回 system-aware
         try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); } catch { try { SetProcessDPIAware(); } catch { } }
@@ -1106,24 +1172,26 @@ public class ApkAgent
             // The Qt tool rail can re-appear right after embedding. Sweep only for the
             // first few seconds after an embed, then stop: a permanent 2s EnumWindows +
             // SetWindowPos loop is pure overhead and competes with the foreground app.
-            long now = Environment.TickCount;
-            if (_embedAt != 0 && now - _embedAt < 8000 && now - _lastToolSweep > 1500)
+            long now = TickMs();
+            if (_embedAt != 0 && now >= _embedAt && now - _embedAt < 8000
+                && (_lastToolSweep == 0 || now - _lastToolSweep > 1500))
             {
                 _lastToolSweep = now;
                 HideToolWindows();
                 Raise();
             }
-            if (_embedAt != 0 && now - _embedAt >= 8000) _embedAt = 0;
+            if (_embedAt != 0 && now >= _embedAt && now - _embedAt >= 8000) _embedAt = 0;
 
             // 常驻压制：模拟器主窗 / 工具栏 / qemu·netsimd 控制台黑窗。
             // 每轮要枚举全桌面窗口若干次，开销不小 —— 之前 120ms 一轮持续 90 秒，
             // 会明显拖慢整机（用户反馈「整个系统卡顿」）。实际上窗口已经嵌入后
             // 根本不需要这么频繁：开机前 10 秒 250ms 抓闪窗，之后 1500ms 兜底即可。
             // game 模式（_perfMode）下进一步降到 3000ms，把 CPU 全留给安卓渲染。
+            bool inBootSweep = _bootHideStart != 0 && now >= _bootHideStart && now - _bootHideStart < 10000;
             long sweepGap;
-            if (_perfMode) sweepGap = (now - _bootHideStart < 10000) ? 300 : 3000;
-            else sweepGap = (now - _bootHideStart < 10000) ? 250 : 1500;
-            if (_quiet && now - _bootHideSweep > sweepGap)
+            if (_perfMode) sweepGap = inBootSweep ? 300 : 3000;
+            else sweepGap = inBootSweep ? 250 : 1500;
+            if (_quiet && (_bootHideSweep == 0 || now - _bootHideSweep > sweepGap))
             {
                 _bootHideSweep = now;
                 QuietSweep();
@@ -1135,8 +1203,8 @@ public class ApkAgent
             // IsOurConsole 的「标题 = 我们的运行时路径」来认。这类窗口只可见
             // 200~300ms，250ms 一轮的主巡检有几率漏掉 —— 用户看到的就是开机时
             // 闪一下黑框。这里 100ms 一轮，必然能在它消失前抓到。
-            if (_quiet && now - _bootHideStart < 15000
-                && now - _consoleSweep > (_perfMode ? 200 : 100))
+            if (_quiet && _bootHideStart != 0 && now >= _bootHideStart && now - _bootHideStart < 15000
+                && (_consoleSweep == 0 || now - _consoleSweep > (_perfMode ? 200 : 100)))
             {
                 _consoleSweep = now;
                 HideConsoleWindows();
@@ -1150,7 +1218,7 @@ public class ApkAgent
                 // 所以断线后继续「守」一会儿，直到最后一段时间没有模拟器进程。
                 if (sock == null)
                 {
-                    if (Environment.TickCount > _lingerUntil) break;
+                    if (TickMs() > _lingerUntil) break;
                     // 模拟器都退干净了就不用再守
                     if (!AnyEmulatorProcess() && FindEmulator() == IntPtr.Zero) break;
                     Thread.Sleep(120);
@@ -1164,7 +1232,7 @@ public class ApkAgent
                 {
                     try { sock.Close(); } catch { }
                     sock = null;
-                    if (_quiet) { _lingerUntil = Environment.TickCount + 180000; continue; }
+                    if (_quiet) { _lingerUntil = TickMs() + 180000; continue; }
                     break;
                 }
                 rx.Append(Encoding.UTF8.GetString(buf, 0, n));
@@ -1177,6 +1245,14 @@ public class ApkAgent
                     rx.Remove(0, nl + 1);
                     if (line.Length == 0) continue;
 
+                    // 回环端口只应接受父进程（ApkStart）的指令：每条请求必须带本次会话
+                    // 启动时生成的随机 token，防止同用户会话的其他进程接管窗口操作。
+                    string expectedToken = token ?? "";
+                    if (S(line, "token") != expectedToken)
+                    {
+                        Reply(sock, "{\"ok\":false,\"error\":\"unauthorized\"}");
+                        continue;
+                    }
                     string cmd = S(line, "cmd");
                     if (cmd == "scope")
                     {
@@ -1241,12 +1317,13 @@ public class ApkAgent
                             }
                             else
                             {
-                                _emu = FindEmulator();
+                                // 重复 embed 时画面可能已经嵌在（这个或上一个）宿主里，不是顶层窗口
+                                _emu = FindEmulatorAnywhere();
                                 Embed(_host, _emu);
                             }
                             bool ok = _emu != IntPtr.Zero
                                 && (GetParent(_emu) == _host || GetParent(_emu) == _chromeRender);
-                            _embedAt = Environment.TickCount;
+                            _embedAt = TickMs();
                             _lastToolSweep = 0;
                             Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), true, (int)L(line, "clipTop"));
                             Reply(sock, "{\"ok\":" + (ok ? "true" : "false") + ",\"emu\":" + _emu.ToInt64() + "}");
@@ -1257,8 +1334,12 @@ public class ApkAgent
                     }
                     else if (cmd == "fit")
                     {
-                        if (_emu == IntPtr.Zero) _emu = FindEmulator();
-                        Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), false, (int)L(line, "clipTop"));
+                        // 独立窗口模式由 layout 负责摆放，这里绝不能再走 Fit 的嵌入路径
+                        if (!_detachedMode)
+                        {
+                            if (_emu == IntPtr.Zero) _emu = FindEmulatorAnywhere();
+                            Fit((int)L(line, "x"), (int)L(line, "y"), (int)L(line, "w"), (int)L(line, "h"), false, (int)L(line, "clipTop"));
+                        }
                         Reply(sock, "{\"ok\":true}");
                     }
                     else if (cmd == "rotate")
@@ -1283,7 +1364,7 @@ public class ApkAgent
                         // 独立窗口模式下 Detach() 会把 _emu 清空（它按「嵌入结束」处理），
                         // 所以这里要重新找一次，否则 show/layout 全部作用在空句柄上，
                         // 表现就是「切独立窗口后模拟器窗口不见了」。
-                        if (_emu == IntPtr.Zero) _emu = FindEmulator();
+                        if (_emu == IntPtr.Zero) _emu = FindEmulatorAnywhere();
                         if (_emu != IntPtr.Zero) ShowWindow(_emu, 5);
                         Reply(sock, "{\"ok\":" + (_emu != IntPtr.Zero ? "true" : "false") + "}");
                     }
@@ -1295,7 +1376,8 @@ public class ApkAgent
                         _detachedMode = L(line, "keep") == 1;
                         // 独立模式可能从没 embed 过（_emu 还是 0），先找一次，
                         // 否则 Detach 会直接 return，后续 show/layout 全部作用在空句柄上。
-                        if (_emu == IntPtr.Zero) _emu = FindEmulator();
+                        // 从嵌入切到独立窗口时它还是宿主的子窗口，顶层里找不到
+                        if (_emu == IntPtr.Zero) _emu = FindEmulatorAnywhere();
                         Detach();
                         Reply(sock, "{\"ok\":true,\"emu\":" + _emu.ToInt64() + "}");
                     }
@@ -1346,7 +1428,7 @@ public class ApkAgent
                         // 独立窗口模式：模拟器窗口是系统原生窗口，这里只把它摆到
                         // 指定屏幕矩形（不 SetParent）。方向/缩放/输入都交给它自己，
                         // 因此不会出现嵌入模式那套黑边、坐标错位、铺不满的问题。
-                        if (_emu == IntPtr.Zero) _emu = FindEmulator();
+                        if (_emu == IntPtr.Zero) _emu = FindEmulatorAnywhere();
                         if (_emu == IntPtr.Zero)
                         {
                             Reply(sock, "{\"ok\":false,\"error\":\"no-emu\"}");
@@ -1416,7 +1498,7 @@ public class ApkAgent
                             _quiet = true;
                             _bootHideSweep = 0;
                             _consoleSweep = 0;
-                            _bootHideStart = Environment.TickCount;
+                            _bootHideStart = TickMs();
                             SnapshotConsoles();
                             QuietSweep();
                         }
@@ -1425,6 +1507,7 @@ public class ApkAgent
                             // 保留窗口不动，只把控制台黑窗再压一遍（关掉 quiet 一般是因为
                             // 用户想自己看一眼模拟器窗口，见设置 startVisible）。
                             _quiet = false;
+                            _bootHideStart = 0;
                             HideConsoleWindows();
                         }
                         Reply(sock, "{\"ok\":true}");
@@ -1434,8 +1517,9 @@ public class ApkAgent
                         // 应用窗口要关了：先把模拟器窗口从宿主上摘下来并藏好，
                         // 避免宿主销毁时 Windows 把它重新挂到桌面、恢复成顶层可见窗口
                         // （用户看到的「凭空冒出一个 Android Emulator 黑窗」就是这么来的）。
+                        // 这里清零 _bootHideStart 而不重开开机隐藏窗口，避免退出/linger 期误藏用户的 Windows Terminal。
                         _quiet = true;
-                        _bootHideStart = Environment.TickCount;
+                        _bootHideStart = 0;
                         _bootHideSweep = 0;
                         ParkEmulator();
                         Reply(sock, "{\"ok\":true}");
@@ -1456,7 +1540,7 @@ public class ApkAgent
             {
                 try { sock.Close(); } catch { }
                 sock = null;
-                if (_quiet) { _lingerUntil = Environment.TickCount + 180000; continue; }
+                if (_quiet) { _lingerUntil = TickMs() + 180000; continue; }
                 break;
             }
             catch (Exception) { }
@@ -1468,4 +1552,4 @@ public class ApkAgent
 '@
 
 Add-Type -TypeDefinition $src
-[ApkAgent]::Serve($Port)
+[ApkAgent]::Serve($Port, $Token)

@@ -1,6 +1,6 @@
 # ApkStart 产品使用手册与问题解决方案
 
-> 版本：v0.6.6 · 平台：Windows 10/11 x64 · 更新：2026-12-01
+> 版本：v0.6.7 · 平台：Windows 10/11 x64 · 更新：2026-12-15
 >
 > ApkStart 是一个 Windows 上的安卓应用运行器：**让安卓应用像 Windows 原生软件一样安装、出现在桌面、双击即用。**
 > 本手册先教你怎么用，再按「症状」给出可照做的解决方案。所有步骤都对应软件里真实存在的按钮和菜单。
@@ -78,7 +78,7 @@ ApkStart.exe --launch <包名>
 | **安装版** | `ApkStart-v*-Setup.exe`（约 1.3 GB） | 想要桌面/开始菜单快捷方式和卸载项 |
 | **轻量便携版** | `ApkStart-v*-win64-portable.zip`（96 MiB，解压 ~227 MB） | 只想先试试，首次启动再联网下载运行时 |
 
-> ⚠️ **务必用最新版（当前 0.6.5）**。旧版（0.5.x 及更早）要么没有内置运行时、每次启动去找/下 1.5 GB 运行时，要么默认用嵌入窗口——这正是「很慢、打不开、出来一个带旋转按钮的窗口」的典型来源。如果你是从旧版升级，请确认桌面图标指向的是新版程序目录。
+> ⚠️ **务必用最新版（当前 0.6.7）**。旧版（0.5.x 及更早）要么没有内置运行时、每次启动去找/下 1.5 GB 运行时，要么默认用嵌入窗口——这正是「很慢、打不开、出来一个带旋转按钮的窗口」的典型来源。如果你是从旧版升级，请确认桌面图标指向的是新版程序目录。
 
 ### 2.2 首次启动会发生什么
 
@@ -89,6 +89,14 @@ ApkStart.exe --launch <包名>
 4. **自动开机**：之后点应用只剩一次 `am start`，冷启动约 23 秒，命中快照约 10 秒。
 
 > 首次启动慢是正常的，属"一次性成本"。之后再用就是秒进。
+
+### 2.3 卸载与彻底清理
+
+- **安装版（Setup.exe）**：打开 Windows「设置 → 应用 → 已安装的应用」，找到 ApkStart 点「卸载」；也可以从开始菜单 `ApkStart` 文件夹里的卸载入口卸载。卸载程序会先结束残留的模拟器 / qemu / adb 进程，再删除程序文件。
+- **商店版（MSIX）**：同样在「设置 → 应用 → 已安装的应用」里找到 ApkStart 点「卸载」，或在开始菜单右键 ApkStart → 卸载。
+- **便携版 / 完整便携版**：解压即用，不写注册表，所以**不会出现在「已安装的应用」里，也没有卸载项**。退出 ApkStart（托盘图标 → 退出）后，直接删除解压出来的整个文件夹即可。
+
+彻底清理数据（可选）：安装版 / 便携版默认数据在 `%APPDATA%\apkstart`；商店版默认在 `%USERPROFILE%\ApkStart\data`；如果你在设置里迁移过数据目录，则以实际目录为准。确认不需要保留应用与存档后，手动删除该目录和共享目录 `%USERPROFILE%\ApkStartShared` 即可释放空间。
 
 ---
 
@@ -285,7 +293,7 @@ ApkStart 会把英文原始错误翻译成中文。对照下表处理：
 | `INSTALL_FAILED_OLDER_SDK` | 应用要求更高 Android 版本 | 需更高系统镜像；当前为 Android 14（API 34），极少触发 |
 | `INSTALL_PARSE_FAILED_NO_CERTIFICATES` | APK 无有效签名 | APK 损坏或非正规包，重新获取安装包 |
 | `INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES` / `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 与已装版本签名不一致 | 先卸载旧版再装 |
-| `INSTALL_FAILED_VERSION_DOWNGRADE` | 设备上已装更高版本 | 不能降级覆盖，装更高版本或先卸载 |
+| `INSTALL_FAILED_VERSION_DOWNGRADE` | 设备上已装更高版本 | 0.6.7 起会自动带 `-d` 重试允许降级覆盖；仍失败则先卸载旧版或装更高版本 |
 | `INSTALL_FAILED_INSUFFICIENT_STORAGE` | 运行时磁盘空间不足 | 清理磁盘，或把运行时数据目录改到空间充足的盘（设置 → 系统集成） |
 | `INSTALL_FAILED_INVALID_APK` | APK 损坏/不完整 | 可能下载未完成，重新下载 |
 | `INSTALL_FAILED_INVALID_URI` | APK 路径含特殊字符/中文 | 把 APK 移到纯英文路径再装 |
@@ -427,6 +435,7 @@ ApkStart 会把英文原始错误翻译成中文。对照下表处理：
    - 完全退出 ApkStart（托盘图标 → 退出），重新打开；
    - 检查杀毒软件的「受控文件夹访问 / 勒索软件防护」，把 ApkStart 加入白名单后重启；
    - 若仍不行，用**便携版**（GitHub / Gitee 仓库 Releases 里的 `ApkStart-win64-portable`）放到纯英文目录（如 `C:\ApkStart`）运行——便携版不装在 WindowsApps 下，能直接绕开这个限制。
+   - 想继续用商店版也可以手动绕过（issue #196 验证可行）：把商店包安装目录里的 `resources\runtime` 整个复制到可写目录（例如 `C:\ApkRuntime`），然后在 设置 → 系统集成 → 运行时数据目录 里选中该目录（或把 `%USERPROFILE%\ApkStart\data\settings.json` 里的 `runtime.dir` 指过去），完全退出并重启 ApkStart 即可。
 3. **想拿到确切的失败 DLL 名**（进阶）：反馈问题时，最有价值的是告诉开发者到底缺的是哪个 dll。可在事件查看器 → Windows 日志 → 应用程序里找 ApkStart / emulator 的 `Application Error`，看 `FaultingModuleName` 字段；或在「设置 → 诊断与修复 → 导出诊断报告」后把报告一起反馈。
 4. **adb 也崩溃怎么办**：若事件日志里另有 `adb.exe` 报 `0xC0000409`，那是另一条独立问题（设备连接异常），不是 emulator 退出的直接原因，可先按上面 1–3 处理启动，adb 问题在反馈时单独说明。
 
@@ -490,15 +499,18 @@ ApkStart 的界面支持 **简体中文 / English / Русский / Tiếng Vi�
 
 ### 6.13 Magisk（面具）root（实验性）
 
-需要 root / `su` 做调试（抓 HTTPS 系统证书、Frida、运行时分析）时，可以用 Magisk。
-Android 模拟器没有真机那样可 fastboot 刷写的 `boot.img`，因此 ApkStart 采用 **修补 ramdisk** 的方式：
+需要 root / `su` 做调试（抓 HTTPS 系统证书、Frida、运行时分析）时，可以用 Magisk。ApkStart 采用**加载已修补 ramdisk** 的方式：只负责把 `-ramdisk <文件>` 传给模拟器，不下载、也不改写任何 Magisk 文件。
 
-1. **准备修补镜像**：在任意 Android 设备上用 Magisk App 对镜像的 `ramdisk.img` 打补丁，导出修补后的 `ramdisk.img`（Magisk App → 安装 → 修补文件，选 ramdisk.img）。ApkStart **不下载、不修改**任何 Magisk 文件，请自行准备。
+> ⚠️ **重要（issue #170）**：emulator 自带的 `system-images\...\ramdisk.img` 是**裸 cpio**（常见为 lz4-legacy 压缩，后面还接第二段 cpio），并不是带 `ANDROID!` 头的 boot image。直接把 `ramdisk.img` 交给 Magisk App 的「修补文件」会报 `Unable to unpack boot image`；即使套一层 boot.img v0 壳让 Magisk App 跑完，产物里的 xz 压缩载荷也可能被模拟器内核版 XZ Embedded 解不出来而启动失败。**不要按旧版说明直接选系统镜像里的 ramdisk.img。**
+
+目前可用的操作方式：
+
+1. **准备可启动的修补 ramdisk**：使用支持 emulator 裸 cpio ramdisk 的修补流程（或社区已验证能启动的 Magisk ramdisk 产物），并确认 `overlay.d/sbin/*` 等载荷未使用模拟器不支持的压缩格式；产物必须是单文件、能被 `-ramdisk` 直接加载。ApkStart **不下载、不修改** Magisk 文件，请自行准备并验证。
 2. **配置**：设置 → 实验室 → 打开 **Magisk（面具）root**，在「Magisk 修补的 ramdisk.img」里选中刚才的文件。设置页会显示文件格式是否有效。
 3. **生效**：保存后**完全重启安卓运行时**（或重启软件）。首次加载新 ramdisk 会走一次冷启动，旧快照自动作废——这是正常的，避免旧内存状态与新 ramdisk 冲突导致开不了机。
 4. **验证**：点「检测 root 状态」，会显示 Magisk 版本或 `su` 是否可用。
 
-> 注意：root 有安全与兼容性风险，可能导致部分应用（银行、游戏反作弊）拒绝运行，仅用于开发与调试。出问题关掉开关并清空 ramdisk 路径即可回到普通模式。此功能为实验性，请自行备份重要数据。
+> 注意：root 有安全与兼容性风险，可能导致部分应用（银行、游戏反作弊）拒绝运行，仅用于开发与调试。出问题关掉开关并清空 ramdisk 路径即可回到普通模式。此功能为实验性，内置一键修补 / 纯 Node patcher 仍在评估中（见 issue #170），目前只适合能自行准备并验证 ramdisk 的高级用户。
 
 ### 6.14 数据目录迁移与 1TB 大容量
 
@@ -542,6 +554,8 @@ ApkStart.exe --launch <包名>          直接启动应用（桌面快捷方式�
 
 上表中 `settings.json` / `apps.json` / `icons` / `apks` 所在的**应用数据总目录**可以通过「6.14 一键迁移」整体搬到任意盘；迁移后在默认目录留下一个 `data-dir.txt` 指针，重启即按新位置读取。运行时目录、AVD 目录也可在设置里单独指定。
 
+> 商店版（MSIX）的默认数据目录不在 `%APPDATA%`，而是 `%USERPROFILE%\ApkStart\data`（避免被 MSIX 的 AppData 重定向影响子进程）；以你实际迁移/设置后的目录为准。卸载与清理步骤见 2.3。
+
 > 「重置安卓数据」只清用户数据层，系统镜像和 APK 文件保留；更新应用不会丢运行时、已装应用和快照。
 >
 > 建议 C 盘保留充足空间：镜像展开 + 数据分区 + 快照合计可达数 GB。空间不足会引发安装/开机失败。用「6.14」把数据目录与 AVD 迁到非系统盘可显著减轻 C 盘压力。
@@ -554,11 +568,11 @@ ApkStart.exe --launch <包名>          直接启动应用（桌面快捷方式�
 
 1. **诊断报告**：设置 → 诊断与修复 → 导出诊断报告；
 2. **app.log 最后 20 行**：`%APPDATA%\ApkStart\logs\app.log`；
-3. **你的版本与形态**：如"商店版 0.6.5"或"完整便携版 0.6.5"。
+3. **你的版本与形态**：如"商店版 0.6.7"或"完整便携版 0.6.7"。
 
 - GitHub：<https://github.com/RoutineMiku/apkstart>（Issues / Releases）
 - Gitee：<https://gitee.com/daily-miku/apkstart>
 
 ---
 
-*本手册对应 v0.6.6，随版本更新。若界面文案与此处略有出入，以软件内实际显示为准。*
+*本手册对应 v0.6.7，随版本更新。若界面文案与此处略有出入，以软件内实际显示为准。*

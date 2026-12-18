@@ -1,0 +1,25 @@
+—— 简体中文（粘贴下面整段）——
+
+0.6.7 更新（问题修复与安全加固）：
+· 覆盖安装旧版本不再失败：0.6.7 起自动允许降级覆盖安装（此前会报 INSTALL_FAILED_VERSION_DOWNGRADE）。
+· 修复独立窗口模式下按 F11 后画面被隐藏 / 找不回窗口的问题，嵌入与独立窗口切换更稳。
+· 修复部分电脑明明已开启虚拟化却被提示「无法确认虚拟化是否开启」的误报。
+· 修复部分机器嵌入窗口崩溃重试后一直黑屏、只能重启运行时的问题；崩溃后会自动重建画面窗口。
+· 关闭 ApkStart 时不再误藏你正在使用的 Windows Terminal。
+· 安全性：外部链接只放行 http / https；压缩包解压增加输出上限，防止恶意 APK 撑爆内存；窗口控制通道增加随机令牌校验。
+· 手册更新：新增卸载与彻底清理、商店版手动指定运行时目录、Magisk 指引修正（模拟器 ramdisk 不能直接给 Magisk App 修补），并修正相关报错说明。
+· 发布文件附带构建来源证明，可用 gh attestation verify 校验。
+· 更新内置使用手册（中文 / English）。
+
+—— English (United States) ——
+
+What's new in 0.6.7 (fixes and hardening):
+· Installing an older app version over a newer one no longer fails: downgrade installs are now allowed automatically (previously INSTALL_FAILED_VERSION_DOWNGRADE).
+· Fixed the emulator window disappearing or being lost after pressing F11 in detached-window mode; embedding and detaching are now more reliable.
+· Fixed false "cannot confirm virtualization is enabled" warnings on machines where virtualization actually works.
+· Fixed black-window / emu=0 states after an embedded window crash; the picture window is now rebuilt automatically.
+· Closing ApkStart no longer hides your Windows Terminal.
+· Security: external links are restricted to http / https; archive extraction now has an output cap against decompression bombs; the window-control channel requires a random per-session token.
+· Manual updates: uninstall and cleanup section, manual runtime directory override for Store builds, corrected Magisk guide (emulator ramdisk cannot be patched directly by the Magisk app), and clearer error notes.
+· Release files now include build provenance attestations (verify with gh attestation verify).
+· Updated built-in user manual (Chinese / English).

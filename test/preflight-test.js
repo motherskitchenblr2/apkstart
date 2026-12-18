@@ -236,6 +236,20 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
     assert.equal(typeof r.summary, 'string');
   });
 
+  test('WMI 读不到固件虚拟化字段、但加速实测可用：不再误报「读不到 CPU 虚拟化状态」', () => {
+    // issue #181 / #173：部分主板/安全加固环境下 VirtualizationFirmwareEnabled 为 null，
+    // 但 emulator -accel-check 已经证明 WHPX/AEHD 可用。
+    const hw = hwBase();
+    hw.cpu.vtSupported = 'unknown';
+    hw.cpu.vtFirmware = null;
+    hw.cpu.slat = 'unknown';
+    hw.virtualization.accelOk = true;
+    const r = preflight.evaluate({ hw });
+    assert.ok(r.items.some((i) => i.key === 'vt-ok'), '应给 vt-ok');
+    assert.ok(!r.items.some((i) => i.key === 'vt-unknown'), '不应再提示读不到虚拟化状态');
+    assert.equal(r.level, 'good', r.summary);
+  });
+
   test('collect() 是异步的（不阻塞界面）', () => {
     assert.equal(preflight.collect.constructor.name, 'AsyncFunction');
   });

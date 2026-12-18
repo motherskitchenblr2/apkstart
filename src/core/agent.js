@@ -15,6 +15,7 @@ const { spawn } = require('child_process');
 const net = require('net');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
 const SCRIPT = path.join(__dirname, 'win', 'agent.ps1');
@@ -32,6 +33,8 @@ class WinAgent extends EventEmitter {
     this.dead = false;
     this.hooked = false;
     this.hookConf = null;
+    /** 本次代理进程会话的认证 token：回环端口无其他认证，防同用户会话的其他进程乱发窗口指令 */
+    this.token = '';
   }
 
   get available() { return process.platform === 'win32' && fs.existsSync(SCRIPT); }
@@ -43,8 +46,10 @@ class WinAgent extends EventEmitter {
       if (!this.available) { reject(new Error('窗口代理不可用')); return; }
       let out = '';
       let settled = false;
+      this.token = crypto.randomBytes(16).toString('hex');
       const proc = spawn('powershell.exe', [
-        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Port', '0',
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT,
+        '-Port', '0', '-Token', this.token,
       ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 
       this.proc = proc;
@@ -129,9 +134,24 @@ class WinAgent extends EventEmitter {
     await this.ensure();
     if (!this.sock) throw new Error('窗口代理未连接');
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`窗口代理超时: ${obj.cmd}`)), timeout);
-      this.pending.push({ resolve, reject, timer });
-      this.sock.write(`${JSON.stringify(obj)}\n`);
+      const msg = { ...obj, token: this.token };
+      const entry = { resolve, reject, timer: null };
+      // 超时必须把自己从 pending 队列里移除：响应按 FIFO shift 匹配，
+      // 残留的旧条目会吃掉后面到达的响应，导致后续调用成串超时。
+      entry.timer = setTimeout(() => {
+        const i = this.pending.indexOf(entry);
+        if (i >= 0) this.pending.splice(i, 1);
+        reject(new Error(`窗口代理超时: ${obj.cmd}`));
+      }, timeout);
+      this.pending.push(entry);
+      try {
+        this.sock.write(`${JSON.stringify(msg)}\n`);
+      } catch (e) {
+        clearTimeout(entry.timer);
+        const i = this.pending.indexOf(entry);
+        if (i >= 0) this.pending.splice(i, 1);
+        reject(e);
+      }
     });
   }
 
@@ -321,7 +341,9 @@ class WinAgent extends EventEmitter {
   dispose() {
     // 先卸载全局钩子再结束进程：即使代理被强杀，也不给系统留残留钩子
     if (this.hooked && this.sock) {
-      try { this.sock.write('{"cmd":"hook","on":0}\n'); } catch (_) { /* ignore */ }
+      try {
+        this.sock.write(`${JSON.stringify({ cmd: 'hook', on: 0, token: this.token })}\n`);
+      } catch (_) { /* ignore */ }
     }
     this.hooked = false;
     this.hookConf = null;

@@ -1,4 +1,4 @@
-# Microsoft Store 提交材料（ApkStart 0.6.6）
+# Microsoft Store 提交材料（ApkStart 0.6.7）
 
 > 这份文件是给 Partner Center 表单直接复制用的。包体、图标、清单由脚本产出，
 > 只有「注册账号 → 预留名称 → 上传 → 送审」必须在网页上人工完成。
@@ -12,7 +12,7 @@
 | Product name | `ApkStart` |
 | Category | Developer tools → Utilities & tools（备选：Productivity） |
 | Price | Free |
-| Package | `dist/store/ApkStart_0.6.6.0_x64.msix`（x64，约 1.5 GB） |
+| Package | `dist/store/ApkStart_0.6.7.0_x64.msix`（x64，约 1.5 GB） |
 | 支持语言 | 简体中文 / English (United States) |
 | 官网 | https://github.com/RoutineMiku/apkstart |
 | 支持邮箱 | <!-- 填你的邮箱 --> |
@@ -22,12 +22,15 @@
 
 **中文**
 ```
-0.6.6 更新（只修 bug）：
-· 数据目录所在磁盘没接上时不再静默回落：移动硬盘没插 / 网络盘没连，软件会明确提示「原数据没有丢，接回磁盘再启动即可」，并说明当前临时使用的是默认目录。以前看起来像设置和应用全被删了，还可能分成两份数据。
-· 修复「第二次打开 ApkStart 之后平板模式又躺成 90°」：接管上次留下的模拟器后，快照保存与方向自愈原本会整体失效。
-· 数据分区扩到 256GB / 1TB 时不再被 3 分钟超时中途掐断（按镜像大小动态放宽，最长 30 分钟），不会再「设了 1TB 还是装不下」。
-· 设置在 OneDrive 同步或杀软扫描占用文件时不再悄悄保存失败：先留 .bak 再重试写入。
-· 版本检查修正：装过预发布版的用户能正常收到正式版更新；主界面启动阶段某一步超时也不会再让整个界面停摆。
+0.6.7 更新（问题修复与安全加固）：
+· 覆盖安装旧版本不再失败：0.6.7 起自动允许降级覆盖安装（此前会报 INSTALL_FAILED_VERSION_DOWNGRADE）。
+· 修复独立窗口模式下按 F11 后画面被隐藏 / 找不回窗口的问题，嵌入与独立窗口切换更稳。
+· 修复部分电脑明明已开启虚拟化却被提示「无法确认虚拟化是否开启」的误报。
+· 修复部分机器嵌入窗口崩溃重试后一直黑屏、只能重启运行时的问题；崩溃后会自动重建画面窗口。
+· 关闭 ApkStart 时不再误藏你正在使用的 Windows Terminal。
+· 安全性：外部链接只放行 http / https；压缩包解压增加输出上限，防止恶意 APK 撑爆内存；窗口控制通道增加随机令牌校验。
+· 手册更新：新增卸载与彻底清理、商店版手动指定运行时目录、Magisk 指引修正（模拟器 ramdisk 不能直接给 Magisk App 修补），并修正相关报错说明。
+· 发布文件附带构建来源证明，可用 gh attestation verify 校验。
 
 0.6.3（已包含）：
 · 启动动画焕新：极简苹果风——柔和光晕、图标缓慢呼吸、细腻淡入淡出；图标改用完整源不再缺角，且至少完整播放约 2 秒，不再一闪而过。打开应用时动画保持到画出第一屏才淡出，不提前露白底。
@@ -116,12 +119,15 @@
 
 **English**
 ```
-What's new in 0.6.6 (bug fixes only):
-· No more silent fallback when the drive holding your data folder is missing: if a removable disk is unplugged or a network share is offline, ApkStart now says your data is safe and to reconnect the drive, instead of quietly using the default folder and looking like everything was deleted.
-· Fixed tablet mode rotating back to 90 degrees after the second launch: snapshot saving and orientation self-healing stopped working when reusing the emulator left running by the previous session.
-· Growing the data partition to 256 GB / 1 TB is no longer killed by a 3-minute timeout (now scales with image size, up to 30 minutes).
-· Settings no longer fail silently when OneDrive or antivirus briefly locks the file: a .bak is kept and the write is retried.
-· Version check fixed so pre-release users receive the stable update; a timeout during UI startup no longer leaves the window stuck.
+What's new in 0.6.7 (fixes and hardening):
+· Installing an older app version over a newer one no longer fails: downgrade installs are now allowed automatically (previously INSTALL_FAILED_VERSION_DOWNGRADE).
+· Fixed the emulator window disappearing or being lost after pressing F11 in detached-window mode; embedding and detaching are now more reliable.
+· Fixed false "cannot confirm virtualization is enabled" warnings on machines where virtualization actually works.
+· Fixed black-window / emu=0 states after an embedded window crash; the picture window is now rebuilt automatically.
+· Closing ApkStart no longer hides your Windows Terminal.
+· Security: external links are restricted to http / https; archive extraction now has an output cap against decompression bombs; the window-control channel requires a random per-session token.
+· Manual updates: uninstall and cleanup section, manual runtime directory override for Store builds, corrected Magisk guide (emulator ramdisk cannot be patched directly by the Magisk app), and clearer error notes.
+· Release files now include build provenance attestations (verify with gh attestation verify).
 
 0.6.3 (included):
 · Refreshed launch animation in a minimal Apple-inspired style: soft glow, a gently breathing icon and smooth fades. The icon uses the full-resolution source (no clipped corners) and plays for at least ~2s instead of flashing by. When opening an app it stays until the first frame is drawn instead of showing the white splash early.
@@ -413,7 +419,7 @@ Notes:
    ```powershell
    node build/msix.js --identity "<Identity/Name>" --publisher "<Identity/Publisher>"
    ```
-4. **Packages** → 上传 `dist/store/ApkStart_0.6.6.0_x64.msix`，等待校验通过。
+4. **Packages** → 上传 `dist/store/ApkStart_0.6.7.0_x64.msix`，等待校验通过。
 5. **Store listing** → 填第 2–5 节的内容、上传截图、选分类。
 6. **Pricing and availability** → Free，市场选中国 + 全球。
 7. **Submission options** → 粘贴第 6 节的 certification notes。

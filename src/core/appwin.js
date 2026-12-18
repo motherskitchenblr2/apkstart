@@ -466,6 +466,9 @@ class AppWindow {
 
   async fitNow() {
     if (!this.isOpen) return;
+    // 独立窗口模式下画面是模拟器原生顶层窗口，不能按壳窗口客户区做嵌入 Fit：
+    // fit 会把「不在宿主里」的窗口当成未嵌入而隐藏（F11 / resize 后窗口消失）。
+    if (this.detachedMode) return;
     await this.agent.fit(this._rect()).catch(() => {});  }
 
   /** 模拟器子窗口应该占据的矩形（物理像素，已把 8px 内边距推出可视区） */

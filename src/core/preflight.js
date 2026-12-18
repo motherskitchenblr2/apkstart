@@ -352,12 +352,17 @@ function evaluate({ hw = {}, settings = {}, edition = 'installer' } = {}) {
       detail: t('preflight.vt-bios-off.detail'),
       action: { kind: 'manual', id: 'bios', label: t('preflight.vt-bios-off.label') },
     });
-  } else if (cpu.vtFirmware === true) {
+  } else if (cpu.vtFirmware === true || v.accelOk === true) {
+    // 加速实测可用（WHPX/AEHD）本身就是虚拟化可用的直接证据。某些主板/精简系统
+    // 上 Win32_Processor 的 VirtualizationFirmwareEnabled 读出来是 $null，
+    // 以前会一直报「读不到 CPU 虚拟化状态」—— issue #181 / #173。
     add({
       key: 'vt-ok',
       level: 'ok',
       title: t('preflight.vt-ok.title'),
-      detail: cpu.name ? t('preflight.vt-ok.detail', [cpu.name, cpu.cores || '?', cpu.threads || '?']) : '',
+      detail: cpu.name
+        ? t('preflight.vt-ok.detail', [cpu.name, cpu.cores || '?', cpu.threads || '?'])
+        : t('preflight.accel-ok.detail'),
       action: null,
     });
   } else {

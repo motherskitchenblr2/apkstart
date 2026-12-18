@@ -513,12 +513,15 @@ class AdbClient {
     if (!fs.existsSync(apkPath)) throw new Error(t('adb.install.missingApk', [apkPath]));
     const staged = stageApk(apkPath);
     const file = staged.path;
+    // -d：允许版本降级。卸载重装 / 旧 AVD 里残留更高 versionCode 时，
+    // 设备会报 INSTALL_FAILED_VERSION_DOWNGRADE（issue #166），但用户装 APK
+    // 的意图本来就是覆盖安装；不降级反而会卡死在「没有已安装应用却装不上」。
     const variants = [
       // -g 自动授予运行时权限，省掉应用里的授权弹窗；部分镜像不支持则自动降级去掉
-      ['install', '-r', '-t', '-g', '--bypass-low-target-sdk-block', file],
-      ['install', '-r', '-t', '--bypass-low-target-sdk-block', file],
-      ['install', '-r', '-t', file],
-      ['install', '-r', file],
+      ['install', '-r', '-t', '-d', '-g', '--bypass-low-target-sdk-block', file],
+      ['install', '-r', '-t', '-d', '--bypass-low-target-sdk-block', file],
+      ['install', '-r', '-t', '-d', file],
+      ['install', '-r', '-d', file],
     ];
     let last = '';
     let timeout = 240000;
@@ -578,7 +581,7 @@ class AdbClient {
     const totalBytes = staged.reduce((n, s) => n + (fs.existsSync(s.path) ? fs.statSync(s.path).size : 0), 0);
     const timeout = installTimeoutMs(totalBytes);
     try {
-      for (const extra of [['-r', '-t', '--bypass-low-target-sdk-block'], ['-r', '-t']]) {
+      for (const extra of [['-r', '-t', '-d', '--bypass-low-target-sdk-block'], ['-r', '-t', '-d'], ['-r', '-t']]) {
         try {
           // eslint-disable-next-line no-await-in-loop
           const { stdout } = await this.exec(['install-multiple', ...extra, ...files], { timeout });
